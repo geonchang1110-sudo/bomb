@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HAND BOMB ARENA | 360° 폭탄 돌리기</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at center,#252a48,#090b14 75%);color:#f4f5ff;font:16px system-ui,sans-serif;min-height:100vh;text-align:center;overflow-x:hidden}
+main{max-width:1100px;margin:auto;padding:16px}
+h1{font-size:clamp(26px,5vw,46px);margin:6px 0;color:#ffd166;letter-spacing:.05em}
+p{color:#b9c2dc;margin:6px 0}
+.panel{background:#171d30;border:1px solid #38405b;border-radius:20px;padding:20px;margin:20px auto;max-width:520px}
+input,button{font:inherit;border-radius:12px;padding:11px 15px;margin:5px;max-width:100%}
+input{background:#0d1222;color:white;border:1px solid #56617e;width:210px}
+button{background:#ffd166;color:#161622;font-weight:800;border:0;cursor:pointer;transition:transform .1s}
+button:active:not(:disabled){transform:scale(.96)}
+button.secondary{background:#313b56;color:#fff}
+button:disabled{opacity:.35;cursor:default}
+[hidden]{display:none!important}
+#status{min-height:22px;color:#ffda86;font-size:14px;overflow-wrap:anywhere}
+#room{font-weight:900;letter-spacing:.15em;color:#ffd166}
+
+/* 원형 아레나 레이아웃 */
+#arena{position:relative;width:min(92vw,680px);height:min(92vw,680px);margin:14px auto;border-radius:50%;border:2px dashed rgba(255,209,102,.22);background:radial-gradient(circle,rgba(255,209,102,.04) 0%,transparent 70%)}
+#arena-guide{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:rgba(255,255,255,.18);font-size:14px;font-weight:700;padding:25%}
+.tile{position:absolute;width:clamp(108px,22vw,164px);transform:translate(-50%,-50%);overflow:hidden;border-radius:16px;border:3px solid #35425e;background:#171f35;transition:left .45s cubic-bezier(.22,1,.36,1),top .45s cubic-bezier(.22,1,.36,1),border-color .2s,box-shadow .2s;user-select:none}
+.tile.targetable{cursor:pointer;border-color:#5870a8}
+.tile.targetable:hover{border-color:#ffd166;box-shadow:0 0 18px rgba(255,209,102,.45);z-index:4}
+.tile.aimed{border-color:#38bdf8!important;box-shadow:0 0 24px #38bdf8!important;z-index:5}
+.video-wrap{position:relative;width:100%;aspect-ratio:4/3;background:#11192c}
+.tile video{width:100%;height:100%;display:block;object-fit:cover;transform:scaleX(-1)}
+.tile canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.name{padding:6px 8px 2px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:bold}
+.note{font-size:11px;color:#9fb0d4;padding:0 6px 6px}
+.bomb{display:none;position:absolute;top:4px;right:6px;font-size:clamp(24px,4vw,40px);filter:drop-shadow(0 0 10px #ff492e);z-index:3}
+.holder{border-color:#ff684c!important;z-index:6;animation:pulse .6s infinite alternate}
+.holder .bomb{display:block;animation:bounce .45s infinite alternate}
+.loser{border-color:#ff3131!important;box-shadow:0 0 35px #ff3131!important;z-index:6}
+.loser .bomb{display:block;animation:none}
+
+/* 날아가는 폭탄 연출 */
+#flying-bomb{position:absolute;font-size:38px;pointer-events:none;z-index:20;transform:translate(-50%,-50%);filter:drop-shadow(0 0 14px #ff684c);transition:left .32s cubic-bezier(.2,.8,.3,1),top .32s cubic-bezier(.2,.8,.3,1),transform .32s ease-out;display:none}
+
+@keyframes pulse{to{box-shadow:0 0 26px #ff553c}}
+@keyframes bounce{to{transform:scale(1.22) rotate(14deg)}}
+#flash{position:fixed;inset:0;z-index:30;pointer-events:none;background:radial-gradient(circle,#fff4af,#ff5d1b 38%,transparent 75%);opacity:0}
+#flash.blast{animation:flash .85s ease-out}
+@keyframes flash{0%{opacity:1}100%{opacity:0}}
+#result{font-size:clamp(20px,4vw,34px);font-weight:900;color:#ff9b83;min-height:1.3em;margin:6px 0}
+.controls{position:sticky;bottom:8px;background:#141a2bf0;border:1px solid #2e3854;border-radius:16px;padding:10px;z-index:15;max-width:680px;margin:auto}
+#motion{font-size:13px;color:#ffd166;font-weight:600;margin-top:4px}
+.muted{font-size:12px;color:#a9b5d0;margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>💣 HAND BOMB ARENA</h1>
+<p>원형으로 둘러앉아 원하는 방향의 상대에게 손으로 폭탄을 던지세요!</p>
+
+<div id="lobby" class="panel">
+  <input id="nickname" placeholder="닉네임" maxlength="20" autocomplete="nickname"><br>
+  <button id="create">새 방 만들기</button><br>
+  <input id="code" placeholder="초대 코드" maxlength="6" autocomplete="off">
+  <button id="join" class="secondary">방 참가</button>
+  <p class="muted">카메라 영상은 같은 방 참가자에게만 P2P 전송됩니다. 손 인식 AI는 내 브라우저에서만 실행됩니다.</p>
+</div>
+
+<div id="status" role="status" aria-live="polite"></div>
+
+<section id="game" hidden>
+  <div>방 코드 <span id="room"></span> <button id="copy" class="secondary">초대 링크 복사</button> <button id="leave" class="secondary">나가기</button></div>
+  <p id="count"></p>
+  <div id="result" role="status" aria-live="polite"></div>
+  <button id="start" hidden>게임 시작 / 다시 시작</button>
+
+  <div id="arena">
+    <div id="arena-guide">손을 중앙에 모았다가<br>던질 사람 방향으로 휘두르세요!</div>
+    <div id="flying-bomb">💣</div>
+  </div>
+
+  <div class="controls">
+    <button id="left" disabled>⬅ 반시계 패스</button>
+    <button id="right" disabled>시계 패스 ➡</button>
+    <button id="sound" class="secondary">🔊 소리 켜기</button>
+    <div id="motion">AI 손 인식 모델 준비 중...</div>
+    <div class="muted">손 제스처는 무제한 사용 가능 · 클릭/버튼/방향키 대체 조작은 사용 후 10초 쿨타임이 적용됩니다.</div>
+  </div>
+</section>
+</main>
+<div id="flash"></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const MAX = 12, MIN = 2, HOLD = 650, MIN_TIME = 12000, MAX_TIME = 42000;
+const MANUAL_COOLDOWN = 10000;
+const PREFIX = 'headbomb-v2-';
+
+// 손가락 관절 연결선 정의 (시각적 피드백용)
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],       // 엄지
+  [0,5],[5,6],[6,7],[7,8],       // 검지
+  [5,9],[9,10],[10,11],[11,12],  // 중지
+  [9,13],[13,14],[14,15],[15,16],// 약지
+  [13,17],[0,17],[17,18],[18,19],[19,20] // 새끼 & 손바닥
+];
+
+let peer, me, host = false, room = '', local, upstream, audio, soundOn = false;
+let state = { players: [], phase: 'lobby', holder: null, loser: null, round: 0, seq: 0 };
+let deadline = 0, lastPass = 0, timer, joined = false, starting = false, stopped = false, receivedAt = 0;
+let manualCooldownUntil = 0;
+let connections = new Map(), calls = new Map(), waitingCalls = new Map(), tiles = new Map(), streams = new Map();
+let tileCoords = new Map();
+
+let model, handReady = false, prevPos = null, prevTime = 0, lastFrame = -1, aiFailed = false;
+let aimedTargetId = null;
+
+const status = s => { $('status').textContent = s; };
+const invite = new URL(location.href).searchParams.get('room');
+if (invite) $('code').value = invite.slice(0, 6);
+
+function randomRoom() {
+  const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), x => a[x % a.length]).join('');
+}
+
+function resetPose() {
+  handReady = false;
+  prevPos = null;
+  prevTime = 0;
+  setAimedTarget(null);
+}
+
+function isManualReady() {
+  if (aiFailed) return true;
+  return Date.now() >= manualCooldownUntil;
+}
+
+function updateManualControls() {
+  const canAct = state.phase === 'playing' && state.holder === me;
+  const remMs = manualCooldownUntil - Date.now();
+  const cooling = !aiFailed && remMs > 0;
+
+  $('left').disabled = !canAct || cooling;
+  $('right').disabled = !canAct || cooling;
+
+  if (cooling) {
+    const sec = (remMs / 1000).toFixed(1);
+    $('left').textContent = `⬅ 반시계 (${sec}s)`;
+    $('right').textContent = `시계 (${sec}s) ➡`;
+  } else {
+    $('left').textContent = '⬅ 반시계 패스';
+    $('right').textContent = '시계 패스 ➡';
+  }
+
+  for (const [id, t] of tiles) {
+    t.el.classList.toggle('targetable', canAct && !cooling && id !== me);
+  }
+}
+
+function armSound() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume().catch(() => {});
+    soundOn = true;
+    $('sound').textContent = '🔇 소리 끄기';
+  } catch {}
+}
+
+function beep(freq, duration = .12, type = 'sine', delay = 0) {
+  if (!soundOn || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, freq * .55), t + duration);
+  g.gain.setValueAtTime(.0001, t);
+  g.gain.exponentialRampToValueAtTime(.12, t + .015);
+  g.gain.exponentialRampToValueAtTime(.0001, t + duration);
+  o.connect(g);
+  g.connect(audio.destination);
+  o.start(t);
+  o.stop(t + duration + .02);
+}
+
+function boom() {
+  beep(95, .7, 'sawtooth');
+  beep(58, .55, 'triangle', .06);
+  $('flash').classList.remove('blast');
+  void $('flash').offsetWidth;
+  $('flash').classList.add('blast');
+}
+
+$('sound').onclick = () => {
+  if (soundOn) { soundOn = false; $('sound').textContent = '🔊 소리 켜기'; }
+  else armSound();
+};
+
+function send(c, msg) {
+  if (!c?.open) return;
+  try { c.send(msg); } catch {}
+}
+
+function publish(patch) {
+  const s = { ...state, ...patch, seq: state.seq + 1 };
+  apply(s);
+  for (const c of connections.values()) send(c, { type: 'state', state: s });
+}
+
+function animateBombThrow(fromId, toId) {
+  const from = tileCoords.get(fromId);
+  const to = tileCoords.get(toId);
+  if (!from || !to) return;
+  const fb = $('flying-bomb');
+  fb.style.transition = 'none';
+  fb.style.left = from.x + '%';
+  fb.style.top = from.y + '%';
+  fb.style.transform = 'translate(-50%, -50%) scale(0.8)';
+  fb.style.display = 'block';
+  void fb.offsetWidth;
+  fb.style.transition = 'left .32s cubic-bezier(.2,.8,.3,1), top .32s cubic-bezier(.2,.8,.3,1), transform .32s ease-out';
+  fb.style.left = to.x + '%';
+  fb.style.top = to.y + '%';
+  fb.style.transform = 'translate(-50%, -50%) scale(1.35) rotate(360deg)';
+  clearTimeout(fb._t);
+  fb._t = setTimeout(() => { fb.style.display = 'none'; }, 340);
+}
+
+function apply(s) {
+  if (s.seq <= state.seq && joined) return;
+  const old = state;
+  state = s;
+  if (old.round !== s.round) {
+    manualCooldownUntil = 0;
+  }
+  if (old.holder !== s.holder || old.round !== s.round) {
+    resetPose();
+    receivedAt = performance.now();
+    if (s.phase === 'playing' && old.holder && s.holder && old.holder !== s.holder) {
+      animateBombThrow(old.holder, s.holder);
+    }
+  }
+  render();
+  if (s.phase === 'playing' && (old.phase !== 'playing' || old.holder !== s.holder)) {
+    beep(640);
+    beep(890, .11, 'sine', .12);
+  }
+  if (s.phase === 'ended' && s.loser && (old.phase !== 'ended' || old.round !== s.round)) boom();
+  syncMedia();
+}
+
+function player(id) {
+  return state.players.find(p => p.id === id);
+}
+
+function startRound() {
+  if (!host || state.players.length < MIN || state.phase === 'playing') return;
+  const ids = state.players;
+  const random = crypto.getRandomValues(new Uint32Array(2));
+  deadline = Date.now() + MIN_TIME + (random[0] % (MAX_TIME - MIN_TIME + 1));
+  lastPass = Date.now();
+  publish({ phase: 'playing', holder: ids[random[1] % ids.length].id, loser: null, round: state.round + 1 });
+}
+
+function explode() {
+  if (!host || state.phase !== 'playing') return;
+  deadline = 0;
+  publish({ phase: 'ended', loser: state.holder, holder: null });
+}
+
+function passBombTo(fromId, targetId, seq) {
+  if (!host || state.phase !== 'playing') return;
+  const now = Date.now();
+  if (now >= deadline) { explode(); return; }
+  if (fromId !== state.holder || seq !== state.seq || now - lastPass < HOLD) return;
+  if (!targetId || targetId === fromId || !player(targetId)) return;
+  lastPass = now;
+  publish({ holder: targetId });
+}
+
+function requestPassTo(targetId, isManual = false) {
+  if (state.phase !== 'playing' || state.holder !== me || !targetId || targetId === me) return;
+  if (isManual) {
+    if (!isManualReady()) {
+      const rem = ((manualCooldownUntil - Date.now()) / 1000).toFixed(1);
+      status(`대체 조작 쿨타임 중입니다 (${rem}초 남음). 손을 휘둘러 던지세요!`);
+      return;
+    }
+    if (!aiFailed) {
+      manualCooldownUntil = Date.now() + MANUAL_COOLDOWN;
+      updateManualControls();
+    }
+  }
+  const msg = { type: 'passTo', targetId, seq: state.seq };
+  if (host) passBombTo(me, targetId, msg.seq);
+  else send(upstream, msg);
+}
+
+function requestAdjacentPass(dir) {
+  const n = state.players.length;
+  const idx = state.players.findIndex(p => p.id === me);
+  if (idx < 0 || n < MIN) return;
+  const target = state.players[(idx + dir + n) % n];
+  requestPassTo(target.id, true);
+}
+
+function removePlayer(id) {
+  if (!host || !player(id)) return;
+  const old = state.players, idx = old.findIndex(p => p.id === id), players = old.filter(p => p.id !== id);
+  if (state.phase === 'playing' && Date.now() >= deadline) explode();
+  if (state.phase === 'playing' && players.length < MIN) {
+    deadline = 0;
+    publish({ players, phase: 'lobby', holder: null, loser: null });
+  } else if (state.phase === 'playing' && state.holder === id) {
+    lastPass = Date.now();
+    publish({ players, holder: players[idx % players.length].id });
+  } else publish({ players });
+}
+
+function incomingConnection(c) {
+  if (!host) { c.close(); return; }
+  let accepted = false;
+  const timeout = setTimeout(() => { if (!accepted) c.close(); }, 12000);
+  c.on('data', m => {
+    if (!m || typeof m !== 'object') return;
+    if (!accepted && m.type === 'join') {
+      if (state.players.length >= MAX || state.phase === 'playing' || connections.has(c.peer) || c.peer === me) {
+        send(c, { type: 'reject', reason: state.phase === 'playing' ? '게임 진행 중입니다. 다음 라운드에 참가하세요.' : '방이 가득 찼거나 중복 접속입니다.' });
+        setTimeout(() => c.close(), 500);
+        return;
+      }
+      accepted = true;
+      clearTimeout(timeout);
+      connections.set(c.peer, c);
+      publish({ players: [...state.players, { id: c.peer, name: String(m.name || '참가자').trim().slice(0, 20) || '참가자' }] });
+    } else if (accepted && m.type === 'passTo') {
+      passBombTo(c.peer, m.targetId, m.seq);
+    }
+  });
+  const lost = () => {
+    clearTimeout(timeout);
+    if (connections.get(c.peer) === c) {
+      connections.delete(c.peer);
+      removePlayer(c.peer);
+    }
+  };
+  c.on('close', lost);
+  c.on('error', lost);
+}
+
+function stopAll() {
+  if (stopped) return;
+  stopped = true;
+  joined = false;
+  starting = false;
+  clearInterval(timer);
+  for (const c of calls.values()) c.close();
+  for (const c of waitingCalls.values()) c.close();
+  peer?.destroy();
+  local?.getTracks().forEach(t => t.stop());
+}
+
+function fail(s) {
+  if (stopped) return;
+  status(s + ' 페이지를 새로고침한 뒤 다시 시도하세요.');
+  stopAll();
+  $('left').disabled = $('right').disabled = $('start').disabled = true;
+}
+
+function enterGame() {
+  joined = true;
+  $('lobby').hidden = true;
+  $('game').hidden = false;
+  $('room').textContent = room;
+  $('start').hidden = !host;
+  status('연결 완료');
+  render();
+  loadAI();
+  let lastTick = 0;
+  timer = setInterval(() => {
+    updateManualControls();
+    if (state.phase !== 'playing') return;
+    if (host && Date.now() >= deadline) { explode(); return; }
+    const now = performance.now();
+    if (now - lastTick >= 650) {
+      lastTick = now;
+      if (state.holder === me) beep(150, .09, 'triangle');
+    }
+  }, 100);
+}
+
+async function connect(make) {
+  if (starting) return;
+  const code = $('code').value.trim().toUpperCase(), name = $('nickname').value.trim().slice(0, 20) || '참가자';
+  if (!make && !/^[A-Z2-9]{6}$/.test(code)) { status('6자리 초대 코드를 입력하세요.'); return; }
+  if (!window.Peer) { status('PeerJS를 불러오지 못했습니다.'); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { status('HTTPS 또는 localhost에서 열어 주세요.'); return; }
+  starting = true;
+  $('create').disabled = $('join').disabled = true;
+  armSound();
+  status('카메라 연결 중...');
+  try {
+    local = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320, max: 640 }, height: { ideal: 240, max: 480 }, frameRate: { ideal: 15, max: 20 } }, audio: false });
+  } catch (e) {
+    status('카메라 권한 또는 카메라 사용 상태를 확인하세요. ' + e.name);
+    starting = false;
+    $('create').disabled = $('join').disabled = false;
+    return;
+  }
+  host = make;
+  room = make ? randomRoom() : code;
+  peer = make ? new Peer(PREFIX + room, { debug: 0 }) : new Peer({ debug: 0 });
+  const connectionTimer = setTimeout(() => { if (!joined && !stopped) fail('접속 시간이 초과되었습니다.'); }, 25000);
+
+  peer.on('connection', incomingConnection);
+  peer.on('call', receiveCall);
+  peer.on('open', id => {
+    me = id;
+    streams.set(me, local);
+    if (host) {
+      clearTimeout(connectionTimer);
+      state = { ...state, players: [{ id: me, name }], seq: 1 };
+      enterGame();
+    } else {
+      upstream = peer.connect(PREFIX + room, { reliable: true });
+      upstream.on('open', () => send(upstream, { type: 'join', name }));
+      upstream.on('data', m => {
+        if (m?.type === 'reject') { clearTimeout(connectionTimer); fail(m.reason); return; }
+        if (m?.type === 'state' && m.state?.players?.some(p => p.id === me)) {
+          if (!joined) { clearTimeout(connectionTimer); apply(m.state); enterGame(); }
+          else apply(m.state);
+        }
+      });
+      upstream.on('close', () => { if (joined || starting) fail('방장과의 연결이 종료되었습니다.'); });
+      upstream.on('error', () => fail('방장 연결에 실패했습니다.'));
+    }
+  });
+  peer.on('error', e => {
+    if (!joined) { clearTimeout(connectionTimer); fail('접속 실패: ' + e.type); }
+    else status('일부 연결 오류: ' + e.type);
+  });
+  peer.on('disconnected', () => { if (!peer.destroyed) try { peer.reconnect(); } catch {} });
+}
+
+function setStream(id, stream) {
+  streams.set(id, stream);
+  const t = tiles.get(id);
+  if (t && t.video.srcObject !== stream) {
+    t.video.srcObject = stream;
+    t.video.play().catch(() => {});
+    t.note.textContent = '연결됨';
+  }
+}
+
+function trackCall(c) {
+  calls.set(c.peer, c);
+  c.on('stream', s => setStream(c.peer, s));
+  const lost = () => {
+    if (calls.get(c.peer) !== c) return;
+    calls.delete(c.peer);
+    streams.delete(c.peer);
+    const t = tiles.get(c.peer);
+    if (t) { t.video.srcObject = null; t.note.textContent = '연결 끊김'; }
+  };
+  c.on('close', lost);
+  c.on('error', lost);
+}
+
+function receiveCall(c) {
+  if (c.metadata?.room !== room || calls.has(c.peer)) { c.close(); return; }
+  if (player(c.peer)) { trackCall(c); c.answer(local); }
+  else {
+    if (waitingCalls.has(c.peer)) waitingCalls.get(c.peer).close();
+    waitingCalls.set(c.peer, c);
+    setTimeout(() => { if (waitingCalls.get(c.peer) === c) { waitingCalls.delete(c.peer); c.close(); } }, 10000);
+  }
+}
+
+function syncMedia() {
+  if (!peer || !me) return;
+  for (const [id, c] of calls) { if (!player(id)) { calls.delete(id); c.close(); streams.delete(id); } }
+  for (const [id, c] of waitingCalls) {
+    if (player(id)) {
+      waitingCalls.delete(id);
+      if (calls.has(id)) c.close();
+      else { trackCall(c); c.answer(local); }
+    }
+  }
+  for (const p of state.players) {
+    if (p.id !== me && me < p.id && !calls.has(p.id)) {
+      const c = peer.call(p.id, local, { metadata: { room } });
+      if (c) trackCall(c);
+    }
+  }
+}
+
+function setAimedTarget(targetId) {
+  if (aimedTargetId === targetId) return;
+  if (aimedTargetId && tiles.has(aimedTargetId)) {
+    tiles.get(aimedTargetId).el.classList.remove('aimed');
+  }
+  aimedTargetId = targetId;
+  if (aimedTargetId && tiles.has(aimedTargetId)) {
+    tiles.get(aimedTargetId).el.classList.add('aimed');
+  }
+}
+
+function render() {
+  const s = state;
+  const arena = $('arena');
+  for (const [id, t] of tiles) {
+    if (!player(id)) { t.el.remove(); tiles.delete(id); tileCoords.delete(id); }
+  }
+
+  const n = s.players.length;
+  const myIndex = Math.max(0, s.players.findIndex(p => p.id === me));
+  const radius = n <= 2 ? 32 : 36;
+
+  s.players.forEach((p, idx) => {
+    let t = tiles.get(p.id);
+    if (!t) {
+      const el = document.createElement('article');
+      const wrap = document.createElement('div');
+      const video = document.createElement('video');
+      const canvas = document.createElement('canvas');
+      const name = document.createElement('div');
+      const note = document.createElement('div');
+      const bomb = document.createElement('div');
+
+      video.muted = true; video.autoplay = true; video.playsInline = true;
+      el.className = 'tile';
+      wrap.className = 'video-wrap';
+      name.className = 'name';
+      note.className = 'note';
+      bomb.className = 'bomb';
+
+      wrap.append(video, canvas, bomb);
+      el.append(wrap, name, note);
+      el.onclick = () => {
+        if (state.phase === 'playing' && state.holder === me && p.id !== me) {
+          requestPassTo(p.id, true);
+        }
+      };
+
+      t = { el, video, canvas, name, note, bomb };
+      tiles.set(p.id, t);
+      note.textContent = '연결 중...';
+      arena.appendChild(el);
+    }
+
+    const relIdx = (idx - myIndex + n) % n;
+    const angle = (Math.PI / 2) + (relIdx / Math.max(1, n)) * Math.PI * 2;
+    const x = 50 + radius * Math.cos(angle);
+    const y = 50 + radius * Math.sin(angle);
+
+    tileCoords.set(p.id, { x, y, angle });
+    t.el.style.left = x + '%';
+    t.el.style.top = y + '%';
+
+    t.name.textContent = p.name + (p.id === me ? ' (나)' : '');
+    t.el.classList.toggle('holder', s.holder === p.id);
+    t.el.classList.toggle('loser', s.loser === p.id && s.phase === 'ended');
+    t.bomb.textContent = s.loser === p.id ? '💥' : '💣';
+
+    if (streams.has(p.id)) setStream(p.id, streams.get(p.id));
+  });
+
+  $('count').textContent = `${s.players.length} / ${MAX}명 · ROUND ${s.round}`;
+  $('start').disabled = !host || s.players.length < MIN || s.phase === 'playing';
+  updateManualControls();
+  $('result').textContent = s.phase === 'playing'
+    ? (s.holder === me ? '⚠ 내게 폭탄이 왔다! 원하는 상대를 향해 손을 휘두르세요!' : `💣 ${player(s.holder)?.name || '참가자'}에게 폭탄!`)
+    : s.phase === 'ended'
+      ? `💥 ${player(s.loser)?.name || '퇴장한 참가자'} 당첨!`
+      : '2명 이상 모이면 방장이 게임을 시작할 수 있습니다.';
+}
+
+function findTargetByAngle(throwAngle) {
+  const meCoord = tileCoords.get(me);
+  if (!meCoord) return null;
+
+  let bestId = null;
+  let minDiff = Infinity;
+
+  for (const p of state.players) {
+    if (p.id === me) continue;
+    const targetCoord = tileCoords.get(p.id);
+    if (!targetCoord) continue;
+
+    const targetAngle = Math.atan2(targetCoord.y - meCoord.y, targetCoord.x - meCoord.x);
+    let diff = Math.abs(throwAngle - targetAngle);
+    if (diff > Math.PI) diff = 2 * Math.PI - diff;
+
+    const maxCone = state.players.length === 2 ? Math.PI : 1.15;
+    if (diff < maxCone && diff < minDiff) {
+      minDiff = diff;
+      bestId = p.id;
+    }
+  }
+  return bestId;
+}
+
+// 손 주변 바운딩 박스 테두리 + 뼈대 + 준비 원 그리기
+function drawHandOverlay(canvas, hand, screenX, screenY, isReady, throwAngle) {
+  const ctx = canvas.getContext('2d');
+  if (canvas.width !== canvas.clientWidth || canvas.height !== canvas.clientHeight) {
+    canvas.width = canvas.clientWidth;
+    canvas.height = canvas.clientHeight;
+  }
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // 1. 중앙 준비 가이드 원
+  ctx.strokeStyle = isReady ? 'rgba(56, 189, 248, 0.55)' : 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.arc(w * 0.5, h * 0.5, w * 0.18, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 2. 손 21개 관절의 바운딩 박스(최소/최대 좌표) 계산 (거울 모드 반전 적용)
+  let minX = 1, maxX = 0, minY = 1, maxY = 0;
+  const pts = hand.map(lm => {
+    const x = 1 - lm.x;
+    const y = lm.y;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    return { x: x * w, y: y * h };
+  });
+
+  // 상태에 따른 테두리 색상 결정 (폭탄 보유 중: 주황 / 준비 완료: 하늘색 / 일반 인식: 노란색)
+  const isHolder = state.phase === 'playing' && state.holder === me;
+  const mainColor = isHolder ? '#ff684c' : isReady ? '#38bdf8' : '#ffd166';
+  const glowColor = isHolder ? 'rgba(255, 104, 76, 0.25)' : isReady ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 209, 102, 0.18)';
+
+  // 여백(padding)을 둔 손 주변 테두리 좌표
+  const pad = 10;
+  const bx = Math.max(2, minX * w - pad);
+  const by = Math.max(2, minY * h - pad);
+  const bw = Math.min(w - bx - 2, (maxX - minX) * w + pad * 2);
+  const bh = Math.min(h - by - 2, (maxY - minY) * h + pad * 2);
+
+  // 손 영역 은은한 배경 채우기
+  ctx.fillStyle = glowColor;
+  ctx.fillRect(bx, by, bw, bh);
+
+  // 손 주변 얇은 전체 사각 테두리
+  ctx.strokeStyle = mainColor;
+  ctx.lineWidth = 1.5;
+  ctx.globalAlpha = 0.55;
+  ctx.strokeRect(bx, by, bw, bh);
+  ctx.globalAlpha = 1;
+
+  // 손 주변 강조 모서리 괄호(Corner Brackets) 테두리
+  const corner = Math.min(14, bw * 0.28, bh * 0.28);
+  ctx.strokeStyle = mainColor;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  // 좌상단
+  ctx.moveTo(bx, by + corner); ctx.lineTo(bx, by); ctx.lineTo(bx + corner, by);
+  // 우상단
+  ctx.moveTo(bx + bw - corner, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by + corner);
+  // 좌하단
+  ctx.moveTo(bx, by + bh - corner); ctx.lineTo(bx, by + bh); ctx.lineTo(bx + corner, by + bh);
+  // 우하단
+  ctx.moveTo(bx + bw - corner, by + bh); ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx + bw, by + bh - corner);
+  ctx.stroke();
+
+  // 3. 손가락 뼈대(스켈레톤) 라인
+  ctx.strokeStyle = mainColor;
+  ctx.lineWidth = 1.2;
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  for (const [a, b] of HAND_CONNECTIONS) {
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // 4. 폭탄 보유 중일 때 투척 조준 방향 화살표
+  const px = screenX * w;
+  const py = screenY * h;
+  if (isHolder && throwAngle !== null) {
+    const len = 36;
+    const ex = px + Math.cos(throwAngle) * len;
+    const ey = py + Math.sin(throwAngle) * len;
+    ctx.strokeStyle = '#ff684c';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+  }
+}
+
+async function loadAI() {
+  try {
+    const url = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+    const { HandLandmarker, FilesetResolver } = await import(url + '/vision_bundle.mjs');
+    const files = await FilesetResolver.forVisionTasks(url + '/wasm');
+    model = await HandLandmarker.createFromOptions(files, {
+      baseOptions: {
+        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        delegate: 'CPU'
+      },
+      runningMode: 'VIDEO',
+      numHands: 1,
+      minHandDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.6
+    });
+    $('motion').textContent = '손을 카메라 중앙에 보여주세요.';
+    requestAnimationFrame(detect);
+  } catch (e) {
+    aiFailed = true;
+    updateManualControls();
+    $('motion').textContent = 'AI 손 인식 실패 · 대체 조작(쿨타임 면제)을 사용하세요.';
+    console.warn(e);
+  }
+}
+
+let lastDetect = 0;
+function detect(now) {
+  if (!joined || aiFailed) return;
+  requestAnimationFrame(detect);
+
+  const myTile = tiles.get(me);
+  const v = myTile?.video;
+  if (!v || v.readyState < 2 || now - lastDetect < 55 || v.currentTime === lastFrame) return;
+  lastDetect = now;
+  lastFrame = v.currentTime;
+
+  try {
+    const res = model.detectForVideo(v, now);
+    const hand = res.landmarks?.[0];
+    const ctx = myTile.canvas.getContext('2d');
+
+    if (!hand) {
+      resetPose();
+      ctx.clearRect(0, 0, myTile.canvas.width, myTile.canvas.height);
+      $('motion').textContent = '카메라에 한 손을 보여주세요.';
+      return;
+    }
+
+    const screenX = 1 - hand[9].x;
+    const screenY = hand[9].y;
+
+    const distFromCenter = Math.hypot(screenX - 0.5, screenY - 0.5);
+    if (distFromCenter < 0.22) {
+      handReady = true;
+    }
+
+    let currentAngle = null;
+    if (prevPos !== null) {
+      const dt = (now - prevTime) / 1000;
+      const vx = dt > 0 ? (screenX - prevPos.x) / dt : 0;
+      const vy = dt > 0 ? (screenY - prevPos.y) / dt : 0;
+      const speed = Math.hypot(vx, vy);
+
+      if (speed > 0.25) {
+        currentAngle = Math.atan2(vy, vx);
+      }
+
+      if (state.phase === 'playing' && state.holder === me && handReady) {
+        const previewTarget = currentAngle !== null ? findTargetByAngle(currentAngle) : null;
+        setAimedTarget(previewTarget);
+
+        if (distFromCenter > 0.26 && speed > 1.35 && now - receivedAt >= HOLD) {
+          const targetId = findTargetByAngle(currentAngle);
+          if (targetId) {
+            resetPose();
+            requestPassTo(targetId, false);
+            return;
+          }
+        }
+      } else {
+        setAimedTarget(null);
+      }
+    }
+
+    drawHandOverlay(myTile.canvas, hand, screenX, screenY, handReady, currentAngle);
+    $('motion').textContent = handReady
+      ? '손 인식 완료! 던질 플레이어 방향으로 손을 빠르게 휘두르세요!'
+      : '손을 내 화면 중앙 원 안으로 가져오세요.';
+
+    prevPos = { x: screenX, y: screenY };
+    prevTime = now;
+  } catch (e) {
+    aiFailed = true;
+    updateManualControls();
+    $('motion').textContent = 'AI 인식 오류 · 대체 조작(쿨타임 면제)을 사용하세요.';
+    console.warn(e);
+  }
+}
+
+$('create').onclick = () => connect(true);
+$('join').onclick = () => connect(false);
+$('start').onclick = startRound;
+$('left').onclick = () => requestAdjacentPass(1);
+$('right').onclick = () => requestAdjacentPass(-1);
+$('leave').onclick = () => { starting = false; stopAll(); location.reload(); };
+$('copy').onclick = async () => {
+  const u = new URL(location.href);
+  u.searchParams.set('room', room);
+  try { await navigator.clipboard.writeText(u.href); status('초대 링크를 복사했습니다.'); }
+  catch { window.prompt('초대 링크를 복사하세요.', u.href); }
+};
+
+window.addEventListener('keydown', e => {
+  if (e.repeat || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    requestAdjacentPass(e.key === 'ArrowLeft' ? 1 : -1);
+  }
+});
+
+window.addEventListener('pagehide', stopAll);
+</script>
+</body>
+</html>
